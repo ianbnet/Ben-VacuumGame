@@ -36,6 +36,10 @@
             </div>
             <div class="mode-context" id="ctxHouse">
                 <div id="levelSelect" role="group" aria-label="Level select"></div>
+                <div class="open-all">
+                    <label class="switch"><input type="checkbox" id="openAllToggle" aria-describedby="openAllWarning"><span class="track" aria-hidden="true"></span><span>Every room</span></label>
+                    <span id="openAllWarning" class="mode-note open-all-warning">No qualification for points or leaderboards</span>
+                </div>
             </div>
             <div class="mode-context" id="ctxDaily" hidden>
                 <button class="action-btn action-btn-quiet" id="dailyPrev" aria-label="Earlier day">&#9664;</button>
@@ -123,6 +127,7 @@
                 <button id="btnUpgrades" class="action-btn action-btn-quiet" aria-expanded="false" aria-controls="upgradePanel">Upgrades</button>
                 <button id="btnGhost" class="action-btn action-btn-quiet">Ghost</button>
                 <button id="btnPad" class="action-btn" hidden>Drop pad</button>
+                <button id="btnFeedback" class="action-btn action-btn-quiet" aria-expanded="false" aria-controls="feedbackPanel">Feedback</button>
                 <button id="btnCredits" class="action-btn action-btn-quiet" aria-expanded="false" aria-controls="creditsPanel">Credits</button>
                 <button id="btnInstall" class="action-btn action-btn-quiet" hidden>Home screen</button>
             </div>
@@ -166,6 +171,22 @@
                 </div>
             </div>
         </div>
+        <div id="feedbackPanel" class="design-panel" hidden>
+            <div class="design-head">
+                <span class="stat-label">Feedback</span>
+                <div>
+                    <button id="btnFeedbackClose" class="action-btn action-btn-quiet">Close</button>
+                </div>
+            </div>
+            <label class="feedback-label" for="feedbackText">Tell us what you think: a room that was too hard, a bug, an idea. We read every note.</label>
+            <textarea id="feedbackText" class="feedback-text" rows="4" maxlength="1000" placeholder="Write here"></textarea>
+            <div class="feedback-row">
+                <button id="feedbackSend" class="action-btn">Send</button>
+                <span id="feedbackStatus" class="mode-note" role="status" aria-live="polite"></span>
+                <span id="feedbackCount" class="feedback-count">0 / 1000</span>
+            </div>
+            <p class="feedback-privacy">Only your words are kept, with the room and view you were in and your screen size. Nothing that says who you are.</p>
+        </div>
         <div id="creditsPanel" class="design-panel" hidden>
             <div class="design-head">
                 <span class="stat-label">Credits</span>
@@ -204,6 +225,7 @@
     <script src="game.js"></script>
     <script src="modes.js"></script>
     <script src="install.js"></script>
+    <script src="feedback.js"></script>
     <script type="module" src="render3d-gl.js"></script>
     <script type="module" src="watercolor.js"></script>
 </body>

@@ -9,10 +9,85 @@
 // The engine needs WebGL2 with float layers. Where a device cannot give it
 // those, `wcEngine.create` returns null and paint.js paints a plain wash.
 
-import { createContext } from './vendor/blooms/gl.js';
+import { createContext, createProgram, createTexture, runPass } from './vendor/blooms/gl.js';
 import watercolor from './vendor/blooms/themes/watercolor/index.js';
 import { palettes } from './vendor/blooms/themes/watercolor/pigments.js';
 import { params } from './vendor/blooms/themes/watercolor/params.js';
+
+// The engine's paint moves wherever the water takes it, so on its own it says nothing
+// about which tiles the vacuum has crossed. The game shows it only there: each frame the
+// engine draws as usual, that picture is copied, and this pass lays it over a blank sheet
+// of the same paper, letting the paint through on painted tiles and a little beyond their
+// edges, with a ragged, watercolor rim. The paper is the same in both, so there is no seam.
+const MASK = `
+in vec2 vUv;
+uniform sampler2D uPainted;   // the engine's picture this frame
+uniform sampler2D uBlank;     // the same sheet before any paint
+uniform sampler2D uTiles;     // one texel a tile, bottom row first: how far it is revealed (0..1)
+uniform vec2 uGrid;           // tiles across and down
+uniform float uMargin;        // how far paint shows past a tile's edge, in tiles
+uniform float uFeather;       // how soft that rim is, in tiles
+uniform float uRag;           // how ragged it is, in tiles
+out vec4 o;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+
+void main() {
+  vec2 t = vUv * uGrid;                    // position in tiles, from the bottom left
+  vec2 cell = floor(t);
+  float rag = (noise(t * 3.1) * 0.65 + noise(t * 9.7) * 0.35 - 0.5) * 2.0 * uRag;
+  float show = 0.0;
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      ivec2 c = ivec2(cell) + ivec2(dx, dy);
+      if (c.x < 0 || c.y < 0 || c.x >= int(uGrid.x) || c.y >= int(uGrid.y)) continue;
+      float r = texelFetch(uTiles, c, 0).r;
+      if (r <= 0.0) continue;
+      // distance from this point to that tile's square, 0 inside it
+      vec2 d = max(abs(t - (vec2(c) + 0.5)) - 0.5, 0.0);
+      float dist = length(d) + rag;
+      float inside = 1.0 - smoothstep(uMargin - uFeather, uMargin + uFeather, dist);
+      show = max(show, inside * r);        // a newly painted tile fades in
+    }
+  }
+  vec3 painted = texture(uPainted, vUv).rgb;
+  vec3 blank = texture(uBlank, vUv).rgb;
+  o = vec4(mix(blank, painted, show), 1.0);
+}`;
+
+const MASK_LOOK = { margin: 0.16, feather: 0.08, rag: 0.07 };
+
+const masks = new WeakMap(); // per context: the program and the copies it reads
+
+function maskFor(ctx, width, height) {
+  const { gl } = ctx;
+  let m = masks.get(gl);
+  if (!m) {
+    m = { program: createProgram(gl, MASK, 'tile-mask'), painted: null, blank: null, tiles: null, w: 0, h: 0, cols: 0, rows: 0 };
+    masks.set(gl, m);
+  }
+  if (m.w !== width || m.h !== height) {
+    // The canvas has no alpha, so the copies take colour only.
+    for (const t of [m.painted, m.blank]) if (t) gl.deleteTexture(t);
+    m.painted = createTexture(gl, { internal: gl.RGB8 }, width, height);
+    m.blank = createTexture(gl, { internal: gl.RGB8 }, width, height);
+    m.w = width;
+    m.h = height;
+  }
+  return m;
+}
+
+// Copy what is on the canvas now into a texture
+function grab(gl, tex, width, height) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+}
 
 // What a frame of paint may cost while the game also draws the room.
 const FRAME_BUDGET_MS = 6;
@@ -127,8 +202,31 @@ function create({ aspect, palette = 0, seed = 1, phone = false }) {
     const sheet = watercolor.create(host.ctx, {
       aspect, seed, sheetNumber: palette, reducedMotion: true, quality: watercolor.quality[row],
     });
+    const { gl } = host.ctx;
+    const mask = maskFor(host.ctx, width, height);
     sheet.draw(null, out);
+    grab(gl, mask.blank, width, height); // the paper as it is before any paint
+    let tiles = null;                     // what setMask last gave, until it is drawn
+    let cols = 0;
+    let rows = 0;
     let gone = false;
+    // Lay the engine's picture over the blank sheet, through the tiles that are painted
+    function masked() {
+      if (!tiles) return; // no mask given: show the engine's picture as it is
+      if (!mask.tiles || mask.cols !== cols || mask.rows !== rows) {
+        if (mask.tiles) gl.deleteTexture(mask.tiles);
+        mask.tiles = createTexture(gl, { internal: gl.R8 }, cols, rows, gl.NEAREST);
+        mask.cols = cols;
+        mask.rows = rows;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, mask.tiles);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, gl.RED, gl.UNSIGNED_BYTE, tiles);
+      grab(gl, mask.painted, width, height);
+      runPass(gl, mask.program, null, {
+        uPainted: mask.painted, uBlank: mask.blank, uTiles: mask.tiles, uGrid: [cols, rows],
+        uMargin: MASK_LOOK.margin, uFeather: MASK_LOOK.feather, uRag: MASK_LOOK.rag,
+      });
+    }
     return {
       canvas: host.canvas,
       palette: sheet.palette.name,
@@ -141,7 +239,19 @@ function create({ aspect, palette = 0, seed = 1, phone = false }) {
         if (!host.lost && !gone) sheet.step(dt, pointers);
       },
       draw() {
-        if (!host.lost && !gone) sheet.draw(null, out);
+        if (host.lost || gone) return;
+        sheet.draw(null, out);
+        masked();
+      },
+      // Which tiles may show paint: one byte a tile (255 fully shown), rows from the top
+      // of the board, as the game holds them. Takes effect at the next draw.
+      setMask(values, across, down) {
+        cols = across;
+        rows = down;
+        tiles = new Uint8Array(across * down);
+        for (let r = 0; r < down; r++) {
+          tiles.set(values.subarray(r * across, (r + 1) * across), (down - 1 - r) * across);
+        }
       },
       // How far the brush travels, in short edges, before it is mostly empty.
       setReach(shortEdges) {
@@ -165,5 +275,6 @@ window.wcEngine = {
   create,
   palettes: palettes.map((p) => p.name),
   params, // live, for tuning from the console
+  maskLook: MASK_LOOK, // live too: margin, feather and rag of the painted tiles, in tiles
   get available() { return !broken; },
 };

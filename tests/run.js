@@ -60,7 +60,7 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-for (const f of ['core.js', 'levels.js', 'rooms.js', 'upgrades.js', 'design.js', 'scene3d.js', ...['style-scifi.js', 'style-steam.js', 'style-voxel.js', 'style-wonder.js'].filter((f) => fs.existsSync(path.join(root, f))), 'paint.js', 'render2d.js', 'scene2d.js', 'render3d.js', 'game.js', 'modes.js', 'install.js']) {
+for (const f of ['core.js', 'levels.js', 'rooms.js', 'upgrades.js', 'design.js', 'scene3d.js', ...['style-scifi.js', 'style-steam.js', 'style-voxel.js', 'style-wonder.js'].filter((f) => fs.existsSync(path.join(root, f))), 'paint.js', 'render2d.js', 'scene2d.js', 'render3d.js', 'game.js', 'modes.js', 'install.js', 'feedback.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), sandbox, { filename: f });
 }
 const G = (expr) => vm.runInContext(expr, sandbox);
@@ -1102,5 +1102,90 @@ section('The painted room');
     check(publish.includes("name.startsWith(BLOOMS) && name.endsWith('.js')"), 'the publish list takes the engine\'s scripts and leaves its notes behind');
 }
 
-console.log(`\n${passes} passed, ${failures} failed`);
-process.exit(failures ? 1 : 0);
+section('Paint only on painted tiles');
+{
+    G(`var maskCalls = []; window.wcEngine = { create: () => ({ canvas: {}, lost: false, atRest: () => true, step() {}, draw() {}, setReach() {}, dispose() {}, setMask(v, c, r) { maskCalls.push([Array.from(v), c, r]); } }) }`);
+    G('progress.unlocked = HOUSE_LEVELS - 1; viewMode = "TD"; selectLevel(5)');
+    check(G("paint.sheet.kind === 'engine'") && G('maskCalls.length') >= 1, 'a fresh sheet hands the engine its mask at once');
+    const dock = G('LEVELS[5].charger.row * COLS + LEVELS[5].charger.col');
+    const first = JSON.parse(G('JSON.stringify(maskCalls[maskCalls.length - 1])'));
+    check(first[1] === 15 && first[2] === 12 && first[0].filter((v) => v > 0).length === 0, 'before any frame, no tile shows paint');
+    G('for (let i = 0; i < 5; i++) paintTick(100)');
+    let last = JSON.parse(G('JSON.stringify(maskCalls[maskCalls.length - 1])'))[0];
+    check(last[dock] === 255 && last.filter((v) => v > 0).length === 1, 'the dock shows its paint: every stroke starts there');
+    G('tryMove(0, -1); paintTick(50)');
+    const above = dock - 15;
+    last = JSON.parse(G('JSON.stringify(maskCalls[maskCalls.length - 1])'))[0];
+    check(last[above] > 0 && last[above] < 255, 'a tile just crossed starts to show its paint');
+    G('paintTick(100); paintTick(100); paintTick(100)');
+    last = JSON.parse(G('JSON.stringify(maskCalls[maskCalls.length - 1])'))[0];
+    check(last[above] === 255 && last.filter((v) => v > 0).length === 2, 'and shows it fully a moment later, while tiles not crossed show none');
+    G('restartLevel(); paintTick(16)');
+    last = JSON.parse(G('JSON.stringify(maskCalls[maskCalls.length - 1])'))[0];
+    check(last[above] === 0, 'a restart starts the mask blank again');
+    const wc = fs.readFileSync(path.join(root, 'watercolor.js'), 'utf8');
+    check(/setMask\(values, across, down\)/.test(wc) && /uniform sampler2D uBlank/.test(wc), 'the engine bridge lays the paint over blank paper through the mask');
+    G('window.wcEngine = undefined; selectLevel(0)');
+}
+
+section('Every room');
+{
+    G('progress.unlocked = 1; progress.best = { 0: { moves: 40, stars: 3 } }; progress.points = 3; progress.runs = {}; progress.padRest = 4; progress.openAll = false; travelPad = null; selectLevel(0)');
+    check(G('progress.openAll') === false && G('roomOpenedBySwitch(1)') === false && G('roomOpenedBySwitch(2)') === true, 'off by default; rooms past the ones reached are the ones it would open');
+    G('selectLevel(3)');
+    check(G('currentLevel') === 0, 'with it off, a room not reached cannot be picked');
+    G('setOpenAll(true); selectLevel(3)');
+    check(G('currentLevel') === 3 && G('progress.openAll') === true, 'with it on, any room can be picked');
+    G('for (let i = 1; i < parPath.length && gameState === "PLAYING"; i++) { const s = parPath[i]; tryMove(s.col - roomba.col, s.row - roomba.row); }');
+    check(G('gameState') === 'LEVEL_COMPLETE' && G('levelResult.opened') === true, 'a room it opened can be finished');
+    check(G('levelResult.points') === 0 && G('progress.points') === 3, 'and pays no upgrade points');
+    check(G('progress.best[3]') === undefined && G('progress.unlocked') === 1 && G('Object.keys(progress.runs).length') === 0, 'keeps no stars or best, opens nothing, and saves no run for the ghost');
+    check(G('progress.padRest') === 4, 'and does not bring the travel pad any closer');
+    G('selectLevel(1); for (let i = 1; i < parPath.length && gameState === "PLAYING"; i++) { const s = parPath[i]; tryMove(s.col - roomba.col, s.row - roomba.row); }');
+    check(G('levelResult.opened') === false && G('levelResult.points') > 0 && !!G('progress.best[1]') && G('progress.unlocked') === 2, 'a room reached by playing still counts while the switch is on');
+    G('selectLevel(5); setOpenAll(false)');
+    check(G('roomOpenedBySwitch(5)') === true, 'turning it off mid-room leaves that room playable but still opened');
+    G('selectLevel(4)');
+    check(G('currentLevel') === 5, 'and closes the other rooms not reached');
+    G('setOpenAll(true)');
+    G("var saved = JSON.parse(localStorage.getItem(SAVE_KEY)); progress.openAll = false; loadProgress()");
+    check(G('saved.openAll') === true && G('progress.openAll') === true, 'the switch is kept between visits');
+    G("localStorage.setItem(SAVE_KEY, JSON.stringify({ unlocked: 0, best: {} })); loadProgress()");
+    check(G('progress.openAll') === false, 'a save from before the switch has it off');
+    const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    check(/id="openAllToggle"/.test(page) && page.includes('No qualification for points or leaderboards') && G('OPEN_ALL_WARNING') === 'No qualification for points or leaderboards', 'the switch carries its warning, word for word');
+    G('progress.openAll = false; progress.unlocked = HOUSE_LEVELS - 1; selectLevel(0)');
+}
+
+section('Feedback');
+{
+    const ctx = JSON.parse(G('JSON.stringify(feedbackContext())'));
+    check(ctx.level === 1 && ctx.mode === 'house' && ctx.view === '2d' && typeof ctx.touch === 'boolean' && /^\d+x\d+$/.test(ctx.screen), 'a note carries the room, the mode, the view and the screen');
+    check(Object.keys(ctx).every((k) => ['level', 'mode', 'view', 'renderer', 'quality', 'screen', 'touch'].includes(k)), 'and nothing else');
+    const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    check(/id="btnFeedback"/.test(page) && /<textarea id="feedbackText"[^>]*maxlength="1000"/.test(page) && /<script src="feedback\.js"><\/script>/.test(page), 'the page has the Feedback button, the box and its script');
+    check(G('FEEDBACK_MAX') === 1000, 'the box takes as many characters as the server does');
+    check(G('keyIsForPanel({ target: { closest: (sel) => sel.includes("#feedbackPanel") } })') === true, 'typing in the box does not drive the vacuum');
+}
+
+// Sending a note is asynchronous: checked last, then the totals are printed
+(async () => {
+    section('Feedback: sending');
+    G(`var fbEls = {}; var realGet = document.getElementById; document.getElementById = (id) => fbEls[id] || (fbEls[id] = { id, value: '', textContent: '', disabled: false, hidden: true, focus() {}, setAttribute() {} });
+       var sent = []; var reply = { ok: true, status: 200 };
+       window.fetch = async (url, opts) => { sent.push({ url, opts }); if (reply.throws) throw new Error('offline'); return reply; };`);
+    check(await G('sendFeedback()') === 'Write something first.' && G('sent.length') === 0, 'an empty box sends nothing');
+    G("fbEls.feedbackText.value = '  The kitchen is too hard  '");
+    const said = await G('sendFeedback()');
+    const body = JSON.parse(G('sent[0].opts.body'));
+    check(said === 'Thank you. It has been sent.' && G('sent[0].url') === '/api/feedback' && G('sent[0].opts.method') === 'POST', 'a note is posted to the site\'s own feedback API');
+    check(body.message === 'The kitchen is too hard' && body.context.mode === 'house' && G("fbEls.feedbackText.value") === '', 'trimmed, with its context, and the box is emptied');
+    G("fbEls.feedbackText.value = 'again'; reply = { ok: false, status: 429 }");
+    check(await G('sendFeedback()') === 'Too many notes just now. Try again in a minute.' && G("fbEls.feedbackText.value") === 'again' && G('fbEls.feedbackSend.disabled') === false, 'a busy server says so and keeps the words');
+    G('reply = { throws: true }');
+    check(await G('sendFeedback()') === 'That did not send. Try again in a minute.', 'no connection says so too');
+    G('document.getElementById = realGet');
+
+    console.log(`\n${passes} passed, ${failures} failed`);
+    process.exit(failures ? 1 : 0);
+})();

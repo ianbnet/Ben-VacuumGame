@@ -20,6 +20,7 @@ const PAINT_DOCK_BLOOM = 1.3;     // seconds of water the dock gives each visit
 const PAINT_HOLD_DELAY = 0.28;    // the engine's own pause before water starts to run
 const PAINT_EMPTY_AT = 0.3;       // how much paint is left in the brush when the battery runs out
 const PAINT_ADMIRE_FRAMES = 120;  // frames (at 60 a second) a finished painting is shown before the result card
+const PAINT_REVEAL = 0.22;        // seconds a newly painted tile takes to show its paint
 // Blooms' palettes, in the order fresh sheets take them. Dusk is left out: it turns to mud.
 const PAINT_PALETTES = [0, 3, 6, 7, 5, 2, 4];
 // The same palettes for the plain wash, as the colours look on paper
@@ -48,6 +49,8 @@ const paint = {
     dockHold: 0,
     strokes: 0,         // strokes begun on this sheet
     acc: 0,
+    reveal: null,       // per tile, how far its paint shows (0..1): only crossed tiles show any
+    maskBytes: null,
     version: 0,         // goes up whenever the picture changes, so the 3D floor knows to take it again
     ptr: { id: 1, x: 0, y: 0, px: 0, py: 0, speed: 0, still: 0, engaged: false, isNew: false },
 };
@@ -207,7 +210,43 @@ function paintFreshSheet() {
     paint.dockHold = 0;
     paint.strokes = 0;
     paint.acc = 0;
+    paint.reveal = new Float32Array(COLS * ROWS);
+    paint.maskBytes = new Uint8Array(COLS * ROWS);
+    paintSendMask();
     paint.version++;
+}
+
+// Tiles the vacuum has crossed (and the dock, where every stroke starts) show their paint,
+// fading in as the brush arrives. The paint itself may wander further under the wash.
+function paintTilesDone(r, c) {
+    const cell = grid[r][c];
+    return cell === CLEAN || cell === CHARGER;
+}
+
+// Move each tile's reveal on by dt. Returns true when anything changed.
+function paintReveal(dt) {
+    if (!paint.reveal) return false;
+    let changed = false;
+    const step = dt / PAINT_REVEAL;
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            const i = r * COLS + c;
+            const want = paintTilesDone(r, c) ? 1 : 0;
+            const v = paint.reveal[i];
+            if (v === want) continue;
+            paint.reveal[i] = want > v ? Math.min(1, v + step) : 0; // a fresh sheet starts blank at once
+            changed = true;
+        }
+    }
+    if (changed) paintSendMask();
+    return changed;
+}
+
+function paintSendMask() {
+    const s = paint.sheet;
+    if (!s || !s.setMask || !paint.reveal) return;
+    for (let i = 0; i < paint.reveal.length; i++) paint.maskBytes[i] = Math.round(paint.reveal[i] * 255);
+    s.setMask(paint.maskBytes, COLS, ROWS);
 }
 
 // The engine arrives a moment after the page (it is a module), and a phone can take its
@@ -220,6 +259,7 @@ function paintAdopt() {
         if (made) {
             paint.sheet = made;
             paint.inStroke = false;
+            paintSendMask();
             paint.version++;
         }
     } else if (s.kind === 'engine' && s.lost) {
@@ -344,6 +384,7 @@ function paintTick(ms) {
         if (paintAdvance(PAINT_STEP)) worked = true;
     }
     if (paint.acc > PAINT_STEP * 2) paint.acc = 0; // fell behind: drop the backlog rather than race
+    if (paintReveal(Math.min(0.1, Math.max(0, ms) / 1000))) worked = true; // by time, whatever the frame rate
     if (worked) {
         paint.sheet.draw();
         paint.version++;
@@ -355,6 +396,7 @@ function paintRun(seconds) {
     if (!paint.sheet) return 0;
     const steps = Math.round(seconds / PAINT_STEP);
     for (let i = 0; i < steps; i++) paintAdvance(PAINT_STEP);
+    paintReveal(seconds);
     paint.sheet.draw();
     paint.version++;
     return steps;

@@ -1312,3 +1312,67 @@ body.is-fullscreen #installBar {
         margin-left: auto;
     }
 }
+
+/* Every room: the switch that opens the whole house, and its warning */
+.open-all {
+    display: flex;
+    align-items: center;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    margin-left: auto;
+}
+
+.open-all-warning {
+    font-size: 11px;
+}
+
+.level-btn.opened {
+    border-style: dashed;
+    opacity: 0.85;
+}
+
+/* Feedback: a note to the people who made the game */
+.feedback-label {
+    font-size: 13px;
+    color: var(--cream-dim);
+}
+
+.feedback-text {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 6.5em;
+    resize: vertical;
+    background: var(--panel-deep);
+    color: var(--cream);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.feedback-text:focus-visible {
+    outline: 2px solid var(--mint);
+    outline-offset: 2px;
+}
+
+.feedback-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.feedback-count {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--cream-dim);
+}
+
+.feedback-privacy {
+    margin: 0;
+    font-size: 11px;
+    color: var(--cream-dim);
+}
+

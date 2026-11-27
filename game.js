@@ -48,7 +48,7 @@ let bestGhost = null;     // the best recorded run in this room, replayed alongs
 
 // Saved progress (localStorage): highest level reached, best result per level, upgrade points and levels
 const SAVE_KEY = 'ben-vacuum-game.progress.v1';
-let progress = { unlocked: 0, best: {}, bestScore: 0, points: 0, upgrades: {}, runs: {}, dailyStars: {}, rooms: [], raceBest: true, reserve: false, padRest: 0 };
+let progress = { unlocked: 0, best: {}, bestScore: 0, points: 0, upgrades: {}, runs: {}, dailyStars: {}, rooms: [], raceBest: true, reserve: false, padRest: 0, openAll: false };
 const MAX_SAVED_ROOMS = 24;
 const MAX_DAILY_RUNS = 150;
 const MAX_DAILY_STARS = 800; // days of the room of the day whose stars are remembered as paid for
@@ -215,6 +215,7 @@ function loadProgress() {
             progress.raceBest = s.raceBest !== false;
             progress.reserve = s.reserve === true;
             progress.padRest = Math.max(0, Math.min(PAD_EVERY - 1, s.padRest | 0));
+            progress.openAll = s.openAll === true;
         }
     } catch (e) {
         // Storage blocked or corrupt: play without saving
@@ -400,6 +401,25 @@ function recordLevelResult(levelIndex, result) {
     saveProgress();
 }
 
+// --- Every room ----------------------------------------------------------------
+// A switch that opens every room of the house, earned or not. A room it opens is played
+// like any other, but nothing from it counts: no upgrade points, no stars or best, no
+// saved run and no unlocking. Rooms the player has opened by playing still count as usual.
+const OPEN_ALL_WARNING = 'No qualification for points or leaderboards';
+
+// True when this house room is only open because of the switch
+function roomOpenedBySwitch(levelIndex) {
+    return levelIndex > progress.unlocked;
+}
+
+function setOpenAll(on) {
+    progress.openAll = !!on;
+    saveProgress();
+    buildLevelSelect();
+    if (typeof syncModeBar === 'function') syncModeBar();
+    showNotice(progress.openAll ? `Every room open. ${OPEN_ALL_WARNING}.` : 'Only the rooms you have reached are open.');
+}
+
 // --- Level select ------------------------------------------------------------
 
 // The picker shows one floor of the house at a time. It follows the room being played,
@@ -449,9 +469,11 @@ function buildLevelSelect() {
         b.className = 'level-btn' + (roomMode === 'house' && i === currentLevel ? ' current' : '');
         b.textContent = String(i + 1);
         const best = progress.best[i];
-        b.title = best ? `${lv.name} · best ${best.moves} moves` : lv.name;
-        b.setAttribute('aria-label', `Level ${i + 1}: ${lv.name}${best ? `, best ${best.moves} moves` : ''}`);
-        b.disabled = i > progress.unlocked;
+        const opened = roomOpenedBySwitch(i);
+        if (opened && progress.openAll) b.classList.add('opened');
+        b.title = best ? `${lv.name} · best ${best.moves} moves` : opened && progress.openAll ? `${lv.name} · opened: ${OPEN_ALL_WARNING.toLowerCase()}` : lv.name;
+        b.setAttribute('aria-label', `Level ${i + 1}: ${lv.name}${best ? `, best ${best.moves} moves` : ''}${opened && progress.openAll ? ', opened with Every room, earns nothing' : ''}`);
+        b.disabled = opened && !progress.openAll;
         if (best) {
             const s = document.createElement('span');
             s.className = 'level-stars';
@@ -468,7 +490,7 @@ function buildLevelSelect() {
 }
 
 function selectLevel(i) {
-    if (i < 0 || i >= HOUSE_LEVELS || i > progress.unlocked) return;
+    if (i < 0 || i >= HOUSE_LEVELS || (roomOpenedBySwitch(i) && !progress.openAll)) return;
     if (i !== currentLevel) levelStartScore = 0; // jumping to another level starts a fresh run
     if (roomMode !== 'house') {
         roomMode = 'house';
@@ -588,9 +610,11 @@ function completeLevel() {
     // run but pay no points: a player could build a room to farm them.
     const house = roomMode === 'house';
     const daily = roomMode === 'daily' && !!dailyKey;
+    // A room only open because of the Every room switch counts for nothing (see setOpenAll)
+    const opened = house && roomOpenedBySwitch(currentLevel);
     const prevBest = house ? progress.best[currentLevel] : null;
     const paidStars = house ? (prevBest ? prevBest.stars : 0) : daily ? progress.dailyStars[dailyKey] | 0 : 0;
-    const points = house || daily ? Math.max(0, stars - paidStars) : 0;
+    const points = (house && !opened) || daily ? Math.max(0, stars - paidStars) : 0;
     progress.points = (progress.points | 0) + points;
     if (daily && stars > paidStars) {
         progress.dailyStars[dailyKey] = stars;
@@ -599,19 +623,20 @@ function completeLevel() {
     // The travel pad is good for one room in every PAD_EVERY. A room finished with the pad down
     // spends it; each other house room or room of the day finished brings it one room closer.
     // A room restarted or lost with the pad down does not spend it.
-    if (travelPad) progress.padRest = PAD_EVERY - 1;
+    if (opened) { /* the pad neither spends nor recovers */ }
+    else if (travelPad) progress.padRest = PAD_EVERY - 1;
     else if ((house || daily) && progress.padRest > 0) progress.padRest--;
     const key = roomKey();
     const prevRun = progress.runs[key];
-    const newBest = saveRun(key, { moves, stars }, runPath);
+    const newBest = opened ? false : saveRun(key, { moves, stars }, runPath);
     levelResult = {
         moves, par: parMoves, bonus, stars, points, tileScore: cleaned * 10, at: chargerPulse,
-        newBest, prevMoves: prevRun ? prevRun.moves : 0,
+        newBest, prevMoves: prevRun ? prevRun.moves : 0, opened,
     };
     gameState = 'LEVEL_COMPLETE';
     stopHold();
     sound('levelComplete');
-    if (house) recordLevelResult(currentLevel, levelResult);
+    if (house && !opened) recordLevelResult(currentLevel, levelResult);
     else saveProgress();
     buildLevelSelect();
     buildUpgradePanel();
@@ -947,7 +972,7 @@ function fitCanvasDensity() {
 function keyIsForPanel(e) {
     const t = e.target;
     if (!t || !t.closest) return false;
-    if (t.closest('#designPanel, #upgradePanel')) return true;
+    if (t.closest('#designPanel, #upgradePanel, #feedbackPanel')) return true;
     // In the bar at the top only the things you type into keep their keys
     return !!(t.matches && t.matches('#modeBar input[type="text"], #modeBar select'));
 }
@@ -1313,6 +1338,7 @@ function renderFrame(timestamp = performance.now()) {
 // === NEXT LEVEL / RESTART HANDLERS ===
 function nextLevel() {
     if (roomMode === 'house' && gameState === 'LEVEL_COMPLETE' && currentLevel < HOUSE_LEVELS - 1) {
+        if (roomOpenedBySwitch(currentLevel + 1) && !progress.openAll) return; // the switch was turned off mid-room
         currentLevel++;
         houseLevel = currentLevel;
         levelStartScore = score;

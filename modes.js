@@ -56,6 +56,10 @@ function syncModeBar() {
     modeShow('ctxBuild', roomMode === 'custom');
     const race = modeEl('raceBestToggle');
     if (race) race.checked = !!progress.raceBest;
+    const openAll = modeEl('openAllToggle');
+    if (openAll) openAll.checked = !!progress.openAll;
+    const warning = modeEl('openAllWarning');
+    if (warning && warning.classList) warning.classList.toggle('problem', !!progress.openAll);
     if (roomMode === 'daily') syncDailyBar();
     if (roomMode === 'custom' && build.room) syncBuildBar();
 }
@@ -547,6 +551,10 @@ function initModeBar() {
     click('tabBuild', () => { if (roomMode !== 'custom') openBuild(); });
     on('raceBestToggle', 'change', (e) => {
         toggleRaceBest(e.target.checked);
+        e.target.blur();
+    });
+    on('openAllToggle', 'change', (e) => {
+        setOpenAll(e.target.checked);
         e.target.blur();
     });
 

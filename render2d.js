@@ -1403,7 +1403,9 @@ function drawOverlay() {
         const dim = 'rgba(242, 232, 213, 0.5)';
         // House rooms always say what the run earned. A room of the day says so when it earned
         // something, and otherwise talks about the best run, like a built room.
-        if (roomMode === 'house' || (roomMode === 'daily' && (r.points | 0) > 0)) {
+        if (r.opened) {
+            uiText('OPENED WITH EVERY ROOM   ·   NO POINTS, NO STARS, NO BEST KEPT', cx, cy + 46, 11, dim, 'center', '600', 1.5);
+        } else if (roomMode === 'house' || (roomMode === 'daily' && (r.points | 0) > 0)) {
             const earned = r.points | 0;
             const available = progress.points | 0;
             uiText(
@@ -1421,7 +1423,8 @@ function drawOverlay() {
                 cx, cy + 46, 11, r.newBest ? UI.mustard : dim, 'center', '600', 1.5,
             );
         }
-        if (r.newBest && progress.raceBest) uiText('Next time, the gold ghost drives this run. Race it.', cx, cy + 74, 14, UI.mustard, 'center', '400');
+        if (r.opened) uiText(OPEN_ALL_WARNING, cx, cy + 74, 14, '#F2A08A', 'center', '400');
+        else if (r.newBest && progress.raceBest) uiText('Next time, the gold ghost drives this run. Race it.', cx, cy + 74, 14, UI.mustard, 'center', '400');
         else uiText('G: watch the ghost run the par route', cx, cy + 74, 14, '#7FD6FF', 'center', '400');
 
         if (roomMode === 'daily') {
@@ -1461,6 +1464,7 @@ function drawBanner() {
     const extra = [];
     if (house && currentLevel === 0 && !best) extra.push('Clean every tile  ·  dock before the battery dies  ·  beat par');
     if (isPaintRoom()) extra.push('Paint every tile  ·  each trip from the dock is a new colour');
+    if (house && roomOpenedBySwitch(currentLevel)) extra.push(`Opened with Every room  ·  ${OPEN_ALL_WARNING.toLowerCase()}`);
     if (best) extra.push(`Your best: ${best.moves} moves  ${'★'.repeat(best.stars)}   ·   Par ${parMoves}`);
     else if (!house) extra.push(`Par ${parMoves}`);
     const boxW = house ? 440 : 500;

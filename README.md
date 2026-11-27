@@ -70,6 +70,8 @@ The bar at the top of the page picks what to play.
 - **The House.** Thirty rooms on five floors, in order. Each floor ends on a harder room, and room 30 is the hardest of all. The picker shows one floor at a time; its arrows browse the others. Stars here earn upgrade points.
 - **Room of the Day.** One new room each calendar day, generated from the date, so it is the same room for everyone. The arrows go back through earlier days. There are no streaks and nothing is lost by skipping a day: every day's room, today's or an earlier one, pays an upgrade point for each star the first time you earn it. It keeps a best run.
 - **Build a Room.** An editor on the board: place sofas, tables, chairs, plants, pet beds, walls and the dock, pick one of the six themes and a battery difficulty, and play it. The game checks that every tile can be reached and returned from on one charge and marks the tiles that cannot. Rooms save as you build. **Copy link** makes a link that opens the room for someone else, with no server involved: the whole room is in the link. While building, click to place, drag to paint walls or erase, R turns a sofa or pet bed, 1 to 8 pick a tool, Space plays.
+- **Every room.** A switch beside the house's room picker opens all thirty rooms at once. Its warning says what it costs: "No qualification for points or leaderboards". A room it opens plays as usual but earns nothing: no upgrade points, no stars or best, no saved run and no unlocking. Rooms reached by playing still count while it is on. It is kept between visits.
+- **Feedback.** The Feedback button opens a box for a note to the people who made the game, up to 1000 characters. The note is kept on the site (the `badweasley-vacuum` Worker's D1 database) with the room, the view and the screen size, and nothing that identifies the player. Read the notes from `~/code/badweasley` with `npm run feedback:vacuum`.
 - **Race my best.** Finish any room and the run is saved. Next time a gold ghost drives it, one step for each of yours, and the panel says how many tiles ahead or behind you are. It shows in 2D, in the GPU 3D view, and as a dot on the minimap in the Classic 3D view.
 
 ![Racing the gold ghost of a best run](docs/img/play-race-your-best.jpg)
@@ -87,6 +89,7 @@ The bar at the top of the page picks what to play.
 | `style-*.js` | One style pack per floor above the ground floor: themes, 3D builders, floor and backdrop painters, 2D painters. |
 | `modes.js` | The bar at the top (The House, Room of the Day, Build a Room, Race my best) and the room editor on the board. |
 | `install.js` | The home screen prompt for phones and tablets. |
+| `feedback.js` | The Feedback box: sends a player's note to the site's `/api/feedback`. |
 | `paint.js` | The painted room (level six): the brush that follows the vacuum, the sheets of paper, the pencil marks, and a plain wash for devices that cannot run the engine. |
 | `watercolor.js`, `vendor/blooms/` | The watercolor engine from Blooms, unchanged, and the module that runs it on a hidden canvas and tunes it for a vacuum. |
 | `render2d.js` | The top-down view in the atomic-age themes: the furniture painters (sofa, kidney table, shell chair, snake plant, pet bed, counters, crates, neon panels), the chrome dock, the vacuum and its ghost, cleaning effects, overlays, banner and help. |
@@ -145,7 +148,10 @@ get home before the battery runs out.
   the Blooms repo; `vendor/blooms/SOURCE.md` names the commit in use.
 - Each trip out from the dock is one stroke in the palette's next pigment. The brush empties as
   the battery does, and the dock refills both. Waiting on the dock lets water run in under it.
-- The paint keeps moving while it is wet, so it cannot show which tiles are done. Light pencil
+- The paint keeps moving while it is wet, so on its own it cannot show which tiles are done.
+  Paint is shown only on tiles the vacuum has crossed (and the dock), reaching a little past
+  their edges with a ragged rim, and fades in as each tile is painted. The engine's picture is
+  laid over a blank copy of the same paper through that mask, so there is no seam. Light pencil
   hatching marks every tile still to paint and is rubbed out as the vacuum crosses it.
 - Every start and restart lays a fresh sheet with the next of seven palettes. A finished
   painting stays in view for two seconds before the result card.
