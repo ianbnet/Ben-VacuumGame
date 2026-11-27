@@ -430,7 +430,7 @@ function s3Furniture(levelIndex) {
             }
             default: parts = [{ shape: 'box', pos: [0, 0.5, 0], size: [lw - 0.1, 1, ld - 0.1], mat: s3Mat('plaster') }];
         }
-        out.push({ type: obs.type, pos: [obs.col + obs.w / 2, 0, obs.row + obs.h / 2], yaw, parts, footprint: obs });
+        out.push({ type: obs.type, index: i, pos: [obs.col + obs.w / 2, 0, obs.row + obs.h / 2], yaw, parts, footprint: obs });
     });
     return out;
 }

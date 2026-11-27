@@ -168,6 +168,7 @@ function ensureSceneLayers() {
     if (scene.level === currentLevel && scene.dpr === canvasDpr) return;
     scene.level = currentLevel;
     scene.dpr = canvasDpr;
+    if (roomMode === 'house' && typeof requestSprites === 'function') requestSprites(currentLevel);
     const theme = s3Theme(currentLevel);
     scene.theme = theme;
     scene.sun = s2Sun(theme);
@@ -599,15 +600,16 @@ function buildFurnitureLayer(theme) {
 // Pet beds, with where and which way their cats lie
 function findCats(theme) {
     const out = [];
-    for (const o of LEVELS[currentLevel].obstacles) {
-        if (o.type !== 'petbed') continue;
+    LEVELS[currentLevel].obstacles.forEach((o, i) => {
+        if (o.type !== 'petbed') return;
+        if (typeof spriteFor === 'function' && spriteFor(currentLevel, i)) return; // the baked bed has its cat
         const facing = s3Facing(o);
         const swap = facing === 'east' || facing === 'west';
         out.push({
             x: (o.col + o.w / 2) * TILE, y: (o.row + o.h / 2) * TILE, yaw: S3_YAW[facing],
             lw: swap ? o.h : o.w, color: theme.cat, phase: (o.col * 7 + o.row * 3) % 10,
         });
-    }
+    });
     return out;
 }
 

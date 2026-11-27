@@ -839,64 +839,6 @@ const keyMap = {
 
 // --- 3D renderer selection -----------------------------------------------------------------
 
-// --- The board as a diorama ------------------------------------------------------------------
-// Being tried in three rooms of the house before the rest: there the top-down board is the GPU
-// renderer's own 3D scene seen from above (render3d-gl.js, "The board"). Anywhere else, or when
-// the GPU renderer is off or not ready, or the player picks Flat in the Design panel, the board
-// is drawn flat as before. The par replay and the room editor are always flat.
-const DIORAMA_ROOMS = [1, 4, 6]; // rooms 2, 5 and 7
-let dioramaBroken = false;       // the board threw once: stay flat for the rest of the visit
-
-function dioramaOn() {
-    return roomMode === 'house' && DIORAMA_ROOMS.includes(currentLevel) && design.board !== 'flat'
-        && !dioramaBroken && useGl() && typeof window.gl3d.renderBoard === 'function';
-}
-
-// What the 3D scene needs to know to draw the board: the vacuum where the 2D board has it
-function boardView() {
-    const targetX = roomba.col * TILE + TILE / 2;
-    const targetY = roomba.row * TILE + TILE / 2;
-    const k = easeK(0.3);
-    roomba.drawX += (targetX - roomba.drawX) * k;
-    roomba.drawY += (targetY - roomba.drawY) * k;
-    if (Math.abs(targetX - roomba.drawX) < 0.5) roomba.drawX = targetX;
-    if (Math.abs(targetY - roomba.drawY) < 0.5) roomba.drawY = targetY;
-    fpAngle = lerpAngle(fpAngle, FP_ANGLE_MAP[roomba.dir], easeK(0.3));
-    return {
-        camX: roomba.drawX / TILE,
-        camY: roomba.drawY / TILE,
-        angle: fpAngle,
-        grid,
-        aheadCol: -1,
-        aheadRow: -1,
-        onDock: grid[roomba.row][roomba.col] === CHARGER,
-        ghost: false,
-        best: typeof bestGhostPose === 'function' ? bestGhostPose() : null,
-        brush: typeof hasCornerBrush === 'function' && hasCornerBrush(),
-        pad: typeof travelPad !== 'undefined' ? travelPad : null,
-        glow: design.lightRgb,
-        moving: Math.abs(targetX - roomba.drawX) > 1 || Math.abs(targetY - roomba.drawY) > 1,
-    };
-}
-
-// Draw the board as a diorama. False when it could not, so the caller draws it flat.
-function drawDiorama() {
-    try {
-        const frame = window.gl3d.renderBoard(boardView(), dtMs);
-        if (!frame) return false;
-        ctx.drawImage(frame, 0, 0, CANVAS_W, CANVAS_H);
-        // newly cleaned tiles glint in the 3D floor while they fade in
-        for (const key in tileCleanFade) {
-            if (tileCleanFade[key] < 1) tileCleanFade[key] = Math.min(1, tileCleanFade[key] + 0.04 * dtFrames);
-        }
-        return true;
-    } catch (e) {
-        dioramaBroken = true;
-        console.error('diorama', e);
-        return false;
-    }
-}
-
 // The GPU renderer (render3d-gl.js) when it loaded and the player has not chosen Classic
 function useGl() {
     return design.renderer !== 'classic' && typeof window !== 'undefined' && !!window.gl3d && window.gl3d.ready;
@@ -1363,9 +1305,6 @@ function renderFrame(timestamp = performance.now()) {
     } else if (fpActive) {
         renderFirstPersonAny();
         drawOverlay();
-    } else if (dioramaOn() && drawDiorama()) {
-        brushSweeps = []; // the corner brush's flick is drawn on the flat board only
-        drawOverlay();
     } else {
         drawScene(grid, tileCleanFade);
         drawCleanAnimations();
@@ -1377,6 +1316,7 @@ function renderFrame(timestamp = performance.now()) {
         drawDustPuffs();
         if (bestGhostShown() && typeof drawBestGhost === 'function') drawBestGhost();
         drawRoomba();
+        if (typeof drawSpritesInFront === 'function') drawSpritesInFront(roomba.drawX, roomba.drawY, 24);
         drawOverlay();
     }
 

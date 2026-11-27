@@ -60,7 +60,7 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-for (const f of ['core.js', 'levels.js', 'rooms.js', 'upgrades.js', 'design.js', 'scene3d.js', ...['style-scifi.js', 'style-steam.js', 'style-voxel.js', 'style-wonder.js'].filter((f) => fs.existsSync(path.join(root, f))), 'paint.js', 'render2d.js', 'scene2d.js', 'render3d.js', 'game.js', 'modes.js', 'install.js', 'feedback.js']) {
+for (const f of ['core.js', 'levels.js', 'rooms.js', 'upgrades.js', 'design.js', 'scene3d.js', ...['style-scifi.js', 'style-steam.js', 'style-voxel.js', 'style-wonder.js'].filter((f) => fs.existsSync(path.join(root, f))), 'sprites.js', 'paint.js', 'render2d.js', 'scene2d.js', 'render3d.js', 'game.js', 'modes.js', 'install.js', 'feedback.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), sandbox, { filename: f });
 }
 const G = (expr) => vm.runInContext(expr, sandbox);
@@ -1168,39 +1168,54 @@ section('Feedback');
     check(G('keyIsForPanel({ target: { closest: (sel) => sel.includes("#feedbackPanel") } })') === true, 'typing in the box does not drive the vacuum');
 }
 
-section('The board as a diorama');
+section('Baked sprites');
 {
-    check(G('JSON.stringify(DIORAMA_ROOMS)') === '[1,4,6]', 'rooms 2, 5 and 7 try the diorama');
-    G('progress.unlocked = HOUSE_LEVELS - 1; viewMode = "TD"; selectLevel(1); design.board = "diorama"; design.renderer = "gl"; dioramaBroken = false; window.gl3d = undefined');
-    check(G('dioramaOn()') === false, 'without the GPU renderer the board is flat');
-    G('window.gl3d = { ready: true, renderBoard: () => null }');
-    check(G('dioramaOn()') === true, 'with it, room 2 is a diorama');
-    G('selectLevel(0)');
-    check(G('dioramaOn()') === false, 'other rooms stay flat');
-    G('selectLevel(6)');
-    check(G('dioramaOn()') === true, 'room 7 too');
-    G('design.board = "flat"');
-    check(G('dioramaOn()') === false, 'Flat in the Design panel keeps it flat');
-    G('design.board = "diorama"; design.renderer = "classic"');
-    check(G('dioramaOn()') === false, 'and so does the Classic renderer');
-    G('design.renderer = "gl"');
-    check(G('drawDiorama()') === false && G('dioramaBroken') === false, 'a frame the renderer cannot give falls back to flat for that frame');
-    G('window.gl3d.renderBoard = () => { throw new Error("lost") }; var errorWas = console.error; console.error = () => {}');
-    check(G('drawDiorama()') === false && G('dioramaBroken') === true && G('dioramaOn()') === false, 'a renderer that fails turns the diorama off for the visit');
-    G('console.error = errorWas; dioramaBroken = false; window.gl3d = undefined');
-    const v = JSON.parse(G('JSON.stringify(boardView())'));
-    check(Number.isFinite(v.camX) && Number.isFinite(v.camY) && Number.isFinite(v.angle) && v.aheadCol === -1 && v.ghost === false, 'the board view places the vacuum and asks for no highlight ahead');
-    G('design.board = "flat"; designSave(); design.board = "diorama"; designLoad()');
-    check(G('design.board') === 'flat', 'the choice is kept between visits');
-    G("localStorage.setItem(DESIGN_KEY, JSON.stringify({ board: 'sideways' })); design.board = 'diorama'; designLoad()");
-    check(G('design.board') === 'diorama', 'a choice that makes no sense is ignored');
-    G('design.board = "diorama"; designSave()');
-    const gl = fs.readFileSync(path.join(root, 'render3d-gl.js'), 'utf8');
-    check(/renderBoard\(view, dtMs\) \{ return render\(view, dtMs, 0, true\); \}/.test(gl) && /function boardCamera\(\)/.test(gl) && /function setBoard\(on\)/.test(gl), 'the GPU renderer draws the board with its own camera and cutaway');
-    check(/uniform float uBoard; uniform vec3 uGlaze;/.test(gl), 'and marks done tiles for a view from above');
-    const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-    check(/<select id="boardSelect"><option value="diorama">Diorama \(new\)<\/option><option value="flat">Flat<\/option><\/select>/.test(page), 'the Design panel offers Diorama or Flat');
-    G('selectLevel(0)');
+    check(G('JSON.stringify(Object.keys(SPRITE_ROOMS))') === '["2","7"]', 'rooms 3 and 8 draw their furniture from baked sprites');
+    for (const level of [2, 7]) {
+        const folder = G(`SPRITE_ROOMS[${level}]`);
+        const m = JSON.parse(fs.readFileSync(path.join(root, folder, 'sprites.json'), 'utf8'));
+        const problem = G(`spriteManifestProblem(${JSON.stringify(m)}, ${level})`);
+        check(problem === '', `room ${level + 1}'s sprite list matches the room as it is now${problem ? ': ' + problem : ''}`);
+        const obstacles = JSON.parse(G(`JSON.stringify(LEVELS[${level}].obstacles)`));
+        const pieces = obstacles.map((o, i) => ({ o, i })).filter(({ o }) => o.type !== 'wall');
+        check(m.items.length === pieces.length && m.items.every((it) => it.type !== 'wall'), `room ${level + 1}: every piece but the walls has a sprite`);
+        let placed = true, files = true;
+        for (const it of m.items) {
+            const o = obstacles[it.i];
+            const near = (a, b) => Math.abs(a - b) < 1e-6;
+            if (!near(it.x, o.col - m.margin) || !near(it.w, o.w + 2 * m.margin) || !near(it.y + it.h, o.row + o.h + m.margin) || !(it.h >= o.h + 2 * m.margin)) placed = false;
+            const f = path.join(root, folder, it.file);
+            if (!fs.existsSync(f) || fs.readFileSync(f).subarray(8, 12).toString() !== 'WEBP') files = false;
+        }
+        check(placed, `room ${level + 1}: each sprite stands on its footprint and rises north of it`);
+        check(files, `room ${level + 1}: every sprite is a WebP picture in the folder`);
+    }
+    const key = G('spriteLayoutKey(2)');
+    G('var movedChair = LEVELS[2].obstacles.find((o) => o.type === "chair"); movedChair.col += 1');
+    check(G('spriteLayoutKey(2)') !== key, 'moving a piece changes the room\'s fingerprint');
+    const m3 = fs.readFileSync(path.join(root, 'sprites/room-3/sprites.json'), 'utf8');
+    check(G(`spriteManifestProblem(${m3}, 2)`) === 'the room has changed since it was baked', 'so sprites baked before the move are refused');
+    G('movedChair.col -= 1');
+    check(G(`spriteManifestProblem(${m3}, 7)`) !== '' && G('spriteManifestProblem({ items: "x" }, 2)') !== '', 'a list for another room, or nonsense, is refused');
+    check(G('spriteFor(2, 0)') === null, 'nothing is drawn from sprites until they have loaded');
+
+    G(`spriteSets[2] = { state: 'ready', items: {} };
+       LEVELS[2].obstacles.forEach((o, i) => { if (o.type !== 'wall') spriteSets[2].items[i] = { img: {}, x: o.col - 0.3, y: o.row - 1, w: o.w + 0.6, h: o.h + 1.3, i }; });
+       var drawn = []; var savedCtx = ctx; ctx = { drawImage: (img, x, y, w, h) => drawn.push([x, y, w, h]) };
+       progress.unlocked = HOUSE_LEVELS - 1; selectLevel(2)`);
+    check(G('spriteFor(2, LEVELS[2].obstacles.findIndex((o) => o.type === "couch"))') !== null && G('spriteFor(2, LEVELS[2].obstacles.findIndex((o) => o.type === "wall"))') === null, 'once loaded, pieces draw from sprites and walls stay painted');
+    const table = JSON.parse(G('JSON.stringify(LEVELS[2].obstacles.find((o) => o.type === "table"))'));
+    G(`drawn = []; drawSpritesInFront(${(table.col + 1) * 48}, ${(table.row - 0.6) * 48}, 20)`);
+    check(G('drawn.length') >= 1, 'a piece in front of the vacuum is drawn again over it');
+    G(`drawn = []; drawSpritesInFront(${(table.col + 1) * 48}, ${(table.row + table.h + 0.5) * 48}, 20)`);
+    check(G('drawn.length') === 0, 'one behind the vacuum is not');
+    G('ctx = savedCtx; delete spriteSets[2]; selectLevel(0)');
+    check(G('JSON.stringify(spriteSets[2])') === undefined, 'test sprites cleared');
+
+    const publish = fs.readFileSync(path.join(root, 'scripts/publish-netlify.mjs'), 'utf8');
+    check(publish.includes('SPRITES.test(name)'), 'the publish list ships the sprites');
+    const serve = fs.readFileSync(path.join(root, 'serve.py'), 'utf8');
+    check(/client_address\[0\] in \('127\.0\.0\.1'/.test(serve) && /sprites\/room-/.test(serve), 'the dev server saves baked sprites only from this machine and only into sprites/');
 }
 
 // Sending a note is asynchronous: checked last, then the totals are printed

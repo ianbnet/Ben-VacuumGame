@@ -89,6 +89,8 @@ function paintFurniture(c, theme) {
             cx: (o.col + o.w / 2) * TILE, cy: (o.row + o.h / 2) * TILE,
         };
     });
+    // Baked sprites, where the room has them (sprites.js): a piece with one is drawn from it
+    for (const it of items) it.sprite = typeof spriteFor === 'function' ? spriteFor(currentLevel, it.i) : null;
     const walls = items.filter((it) => it.o.type === 'wall');
     const pieces = items.filter((it) => it.o.type !== 'wall');
     const wallSet = new Set();
@@ -127,7 +129,14 @@ function paintFurniture(c, theme) {
     for (const it of walls) {
         if (own.wall) own.wall(c, it, theme, wallSet); else paintWallTile(c, it, theme, wallSet);
     }
+    // A baked sprite is a three-quarter view that rises north of its footprint, so pieces are
+    // drawn from the back of the room to the front: nearer ones overlap the ones behind
+    if (pieces.some((it) => it.sprite)) pieces.sort((a, b) => (a.o.row + a.o.h) - (b.o.row + b.o.h) || a.i - b.i);
     for (const it of pieces) {
+        if (it.sprite) {
+            drawSprite(c, it.sprite);
+            continue;
+        }
         c.save();
         c.translate(it.cx, it.cy);
         c.rotate(-it.yaw);

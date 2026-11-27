@@ -90,6 +90,8 @@ The bar at the top of the page picks what to play.
 | `modes.js` | The bar at the top (The House, Room of the Day, Build a Room, Race my best) and the room editor on the board. |
 | `install.js` | The home screen prompt for phones and tablets. |
 | `feedback.js` | The Feedback box: sends a player's note to the site's `/api/feedback`. |
+| `sprites.js` | Baked furniture sprites for the 2D board (rooms 3 and 8): loading, checking and drawing them. |
+| `scripts/bake-sprites.js` | Dev only: bakes those sprites from the 3D models and saves them through `serve.py`. |
 | `paint.js` | The painted room (level six): the brush that follows the vacuum, the sheets of paper, the pencil marks, and a plain wash for devices that cannot run the engine. |
 | `watercolor.js`, `vendor/blooms/` | The watercolor engine from Blooms, unchanged, and the module that runs it on a hidden canvas and tunes it for a vacuum. |
 | `render2d.js` | The top-down view in the atomic-age themes: the furniture painters (sofa, kidney table, shell chair, snake plant, pet bed, counters, crates, neon panels), the chrome dock, the vacuum and its ghost, cleaning effects, overlays, banner and help. |
@@ -214,26 +216,28 @@ page's chrome follows the same palette.
 ![Chrome Diner: counters, red stools and a dinette on checkerboard lino](docs/img/2d-chrome-diner.jpg)
 ![Night Lab: neon panels, moonlight through the window and the lamp reflected in polished tiles](docs/img/2d-night-lab.jpg)
 
-### The diorama (being tried in rooms 2, 5 and 7)
+### Baked sprites (being tried in rooms 3 and 8)
 
-In rooms 2, 5 and 7 the board is not drawn flat: it is the GPU renderer's own 3D scene seen from
-above and a little in front, through a long lens, like a dollhouse with its lid off. The ceiling
-and the near wall are left out, walls inside the room are cut down to knee height, and the far
-wall keeps its window and pictures. The room is lit from high behind the viewer, so shadows fall
-away from the camera rather than across the tiles. Seen from above, tiles still to clean are
-greyed under a dusty film and done tiles take the room's own colour, a little richer, with a light
-glaze of the 2D board's polish colour for that room, so the two read apart on any floor.
+In rooms 3 and 8 the furniture on the board is not painted by the board's own code: it is drawn
+from pictures of the 3D models, baked ahead of time and kept in `sprites/room-N/` (WebP, listed in
+`sprites.json`). Each piece is shot on its own about 30 degrees off straight down, in its room's
+light, then stretched so its footprint sits exactly on its tiles while its height rises up the
+board, the way a three-quarter view does in a 2D game. Pieces are drawn back to front, and a piece
+standing in front of the vacuum is drawn again over it. Walls stay painted: at that angle a
+full-height wall would stand over the tiles behind it. Shadows still come from the footprints.
 
-- `render3d-gl.js`, "The board": `renderBoard`, the board camera (it measures where the room's
-  corners land and frames them), the cutaway (`boardPrep`, `setBoard`), and the look in `BOARD`
-  (live at `gl3d.boardLook` for tuning). `game.js`, "The board as a diorama": `DIORAMA_ROOMS`,
-  `dioramaOn`, `boardView`, `drawDiorama`.
-- The cards, the banner, notices and help are still drawn by the 2D layer on top.
-- It falls back to the flat board when the GPU renderer is off, not ready or fails, for the par
-  replay, and when the player picks Flat under "2D board" in the Design panel.
-- Not yet in the diorama: the corner brush on the vacuum, the brush's flick, the sparkle as a tile
-  is cleaned (the 3D floor's own glint shows instead), and the dive into the 3D view, which still
-  starts from its own overhead shot.
+- To bake: `npm start`, open the game, and in the browser console
+  `(await import('/scripts/bake-sprites.js')).run([2, 7])` (level indexes). `serve.py` saves the
+  files through a dev-only endpoint that takes only requests from this machine and writes only into
+  `sprites/`. The baker is `bakeSprites` in `render3d-gl.js`: it shoots each piece on black and on
+  white, and the difference gives clean transparent edges.
+- `sprites.js` loads a room's sprites the first time the room is opened and uses them only once
+  every picture has loaded and only while the room's layout and theme still match the fingerprint
+  they were baked with. Change a room and the board goes back to its painters until it is baked
+  again.
+- The sprites ship with the game (`scripts/publish-netlify.mjs` takes `sprites/room-N/*.webp` and
+  `sprites.json`), about 0.2 MB a room. The animated cat is baked into its bed and no longer breathes
+  in these rooms.
 
 ## 3D renderer
 

@@ -47,8 +47,10 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const pageRefs = [...html.matchAll(/\b(?:src|href)\s*=\s*"([^"]+)"/g)].map(m => m[1]).filter(isLocal).map(clean);
 // Blooms' watercolor engine, which paints level six's floor: its scripts only, not its notes.
 const BLOOMS = 'vendor/blooms/';
+// Baked furniture sprites for the 2D board (sprites.js): the pictures and their lists.
+const SPRITES = /^sprites\/room-\d{1,2}\/[a-z0-9-]+\.(?:webp|json)$/;
 const shipped = new Set(['index.html', ...pageRefs,
-  ...[...tracked].filter(name => name.startsWith(VENDOR) || (name.startsWith(BLOOMS) && name.endsWith('.js')))]);
+  ...[...tracked].filter(name => name.startsWith(VENDOR) || (name.startsWith(BLOOMS) && name.endsWith('.js')) || SPRITES.test(name))]);
 // The web app manifest names the home screen icons; they ship with it.
 for (const name of pageRefs.filter(ref => path.posix.basename(ref) === 'manifest.json')) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, name), 'utf8'));
@@ -60,7 +62,7 @@ for (const name of pageRefs.filter(ref => path.posix.basename(ref) === 'manifest
 for (const name of shipped) {
   assert(!name.startsWith('..') && !path.isAbsolute(name), `Refusing a path outside the game: ${name}`);
   assert(tracked.has(name), `index.html needs ${name}, but git does not track it.`);
-  assert(/^(?:index\.html|style\.css|manifest\.json|[\w-]+\.js|icons\/[\w-]+\.png|vendor\/three\/[\w./-]+|vendor\/blooms\/[\w./-]+\.js)$/.test(name), `Unexpected deploy file: ${name}`);
+  assert(/^(?:index\.html|style\.css|manifest\.json|[\w-]+\.js|icons\/[\w-]+\.png|vendor\/three\/[\w./-]+|vendor\/blooms\/[\w./-]+\.js|sprites\/room-\d{1,2}\/[a-z0-9-]+\.(?:webp|json))$/.test(name), `Unexpected deploy file: ${name}`);
   const stat = fs.lstatSync(path.join(root, name));
   assert(stat.isFile() && !stat.isSymbolicLink(), `Only regular files may ship: ${name}`);
 }
