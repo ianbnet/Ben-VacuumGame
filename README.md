@@ -214,6 +214,27 @@ page's chrome follows the same palette.
 ![Chrome Diner: counters, red stools and a dinette on checkerboard lino](docs/img/2d-chrome-diner.jpg)
 ![Night Lab: neon panels, moonlight through the window and the lamp reflected in polished tiles](docs/img/2d-night-lab.jpg)
 
+### The diorama (being tried in rooms 2, 5 and 7)
+
+In rooms 2, 5 and 7 the board is not drawn flat: it is the GPU renderer's own 3D scene seen from
+above and a little in front, through a long lens, like a dollhouse with its lid off. The ceiling
+and the near wall are left out, walls inside the room are cut down to knee height, and the far
+wall keeps its window and pictures. The room is lit from high behind the viewer, so shadows fall
+away from the camera rather than across the tiles. Seen from above, tiles still to clean are
+greyed under a dusty film and done tiles take the room's own colour, a little richer, with a light
+glaze of the 2D board's polish colour for that room, so the two read apart on any floor.
+
+- `render3d-gl.js`, "The board": `renderBoard`, the board camera (it measures where the room's
+  corners land and frames them), the cutaway (`boardPrep`, `setBoard`), and the look in `BOARD`
+  (live at `gl3d.boardLook` for tuning). `game.js`, "The board as a diorama": `DIORAMA_ROOMS`,
+  `dioramaOn`, `boardView`, `drawDiorama`.
+- The cards, the banner, notices and help are still drawn by the 2D layer on top.
+- It falls back to the flat board when the GPU renderer is off, not ready or fails, for the par
+  replay, and when the player picks Flat under "2D board" in the Design panel.
+- Not yet in the diorama: the corner brush on the vacuum, the brush's flick, the sparkle as a tile
+  is cleaned (the 3D floor's own glint shows instead), and the dive into the 3D view, which still
+  starts from its own overhead shot.
+
 ## 3D renderer
 
 ![Atomic Lounge: shell chair and sofa reflected in the polished floor](docs/img/3d-atomic-lounge-chair.jpg)

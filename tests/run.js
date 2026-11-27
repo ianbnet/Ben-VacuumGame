@@ -1168,6 +1168,41 @@ section('Feedback');
     check(G('keyIsForPanel({ target: { closest: (sel) => sel.includes("#feedbackPanel") } })') === true, 'typing in the box does not drive the vacuum');
 }
 
+section('The board as a diorama');
+{
+    check(G('JSON.stringify(DIORAMA_ROOMS)') === '[1,4,6]', 'rooms 2, 5 and 7 try the diorama');
+    G('progress.unlocked = HOUSE_LEVELS - 1; viewMode = "TD"; selectLevel(1); design.board = "diorama"; design.renderer = "gl"; dioramaBroken = false; window.gl3d = undefined');
+    check(G('dioramaOn()') === false, 'without the GPU renderer the board is flat');
+    G('window.gl3d = { ready: true, renderBoard: () => null }');
+    check(G('dioramaOn()') === true, 'with it, room 2 is a diorama');
+    G('selectLevel(0)');
+    check(G('dioramaOn()') === false, 'other rooms stay flat');
+    G('selectLevel(6)');
+    check(G('dioramaOn()') === true, 'room 7 too');
+    G('design.board = "flat"');
+    check(G('dioramaOn()') === false, 'Flat in the Design panel keeps it flat');
+    G('design.board = "diorama"; design.renderer = "classic"');
+    check(G('dioramaOn()') === false, 'and so does the Classic renderer');
+    G('design.renderer = "gl"');
+    check(G('drawDiorama()') === false && G('dioramaBroken') === false, 'a frame the renderer cannot give falls back to flat for that frame');
+    G('window.gl3d.renderBoard = () => { throw new Error("lost") }; var errorWas = console.error; console.error = () => {}');
+    check(G('drawDiorama()') === false && G('dioramaBroken') === true && G('dioramaOn()') === false, 'a renderer that fails turns the diorama off for the visit');
+    G('console.error = errorWas; dioramaBroken = false; window.gl3d = undefined');
+    const v = JSON.parse(G('JSON.stringify(boardView())'));
+    check(Number.isFinite(v.camX) && Number.isFinite(v.camY) && Number.isFinite(v.angle) && v.aheadCol === -1 && v.ghost === false, 'the board view places the vacuum and asks for no highlight ahead');
+    G('design.board = "flat"; designSave(); design.board = "diorama"; designLoad()');
+    check(G('design.board') === 'flat', 'the choice is kept between visits');
+    G("localStorage.setItem(DESIGN_KEY, JSON.stringify({ board: 'sideways' })); design.board = 'diorama'; designLoad()");
+    check(G('design.board') === 'diorama', 'a choice that makes no sense is ignored');
+    G('design.board = "diorama"; designSave()');
+    const gl = fs.readFileSync(path.join(root, 'render3d-gl.js'), 'utf8');
+    check(/renderBoard\(view, dtMs\) \{ return render\(view, dtMs, 0, true\); \}/.test(gl) && /function boardCamera\(\)/.test(gl) && /function setBoard\(on\)/.test(gl), 'the GPU renderer draws the board with its own camera and cutaway');
+    check(/uniform float uBoard; uniform vec3 uGlaze;/.test(gl), 'and marks done tiles for a view from above');
+    const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    check(/<select id="boardSelect"><option value="diorama">Diorama \(new\)<\/option><option value="flat">Flat<\/option><\/select>/.test(page), 'the Design panel offers Diorama or Flat');
+    G('selectLevel(0)');
+}
+
 // Sending a note is asynchronous: checked last, then the totals are printed
 (async () => {
     section('Feedback: sending');

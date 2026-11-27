@@ -44,6 +44,8 @@ const G = {
     turnBlur: 0,
     glints: [],
     perf: { cpuMs: 0, dtMs: 16 },
+    // The board: the 2D view drawn by this scene as a diorama (see "The board" below)
+    board: { on: false, scene: null, hide: [], squash: [], sunPos: null, fogDensity: 0 },
 };
 
 // mirror: width of the floor's reflection image. env: size of the room's reflection cube.
@@ -664,6 +666,7 @@ function buildPart(p, theme) {
 
 function buildGroup(item, theme) {
     const g = new THREE.Group();
+    g.userData.kind = item.type || null; // 'wall' marks a wall inside the room, cut down on the board
     g.position.set(item.pos[0], item.pos[1], item.pos[2]);
     g.rotation.y = item.yaw || 0;
     for (const p of item.parts) g.add(buildPart(p, theme));
@@ -955,6 +958,11 @@ function buildFloor(theme) {
         shader.uniforms.uReflectStrength = { value: 0 };
         shader.uniforms.uDustKeep = { value: dustMix[0] };
         shader.uniforms.uDustAdd = { value: new THREE.Vector3(dustMix[1], dustMix[2], dustMix[3]) };
+        shader.uniforms.uBoard = { value: 0 };
+        // The 2D board's polish colour for this room, tuned per room to stand apart from the floor
+        const pal = typeof s2Palette === 'function' ? s2Palette(theme) : null;
+        const glaze = pal ? pal.glaze : [108, 224, 172];
+        shader.uniforms.uGlaze = { value: new THREE.Color(`rgb(${glaze[0]}, ${glaze[1]}, ${glaze[2]})`) };
         mat.userData.shader = shader;
         shader.vertexShader = shader.vertexShader
             .replace('#include <common>', '#include <common>\nvarying vec4 vReflectUv;\nvarying vec3 vWorldPos;\nuniform mat4 uReflectMatrix;')
@@ -963,13 +971,26 @@ function buildFloor(theme) {
             .replace('#include <common>', `#include <common>
 uniform sampler2D tDust; uniform vec2 uDustRepeat; uniform vec2 uAhead; uniform vec3 uAheadColor;
 uniform float uGlints[24]; uniform sampler2D tReflect; uniform float uReflectStrength;
-uniform float uDustKeep; uniform vec3 uDustAdd;
+uniform float uDustKeep; uniform vec3 uDustAdd; uniform float uBoard; uniform vec3 uGlaze;
 varying vec4 vReflectUv; varying vec3 vWorldPos;`)
             .replace('#include <map_fragment>', `#include <map_fragment>
 vec4 tileInfo = texture2D(roughnessMap, vRoughnessMapUv);
 float dirty = 1.0 - tileInfo.r;
 vec4 dustTex = texture2D(tDust, vMapUv * uDustRepeat);
 diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uDustKeep + uDustAdd, dirty * dustTex.a * 0.9);
+// Seen from above, which tiles are done must read at a glance: a dull film over the ones
+// still waiting, and a clean lift on the ones done
+if (uBoard > 0.0) {
+    float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+    // waiting: greyed and dimmed under a dusty film, more where the dust lies
+    vec3 dull = mix(diffuseColor.rgb, vec3(lum) * vec3(1.02, 1.0, 0.96), 0.55) * 0.72 + uDustAdd * 0.3;
+    diffuseColor.rgb = mix(diffuseColor.rgb, dull, dirty * uBoard * (0.8 + 0.2 * dustTex.a));
+    // done: the floor's own colour, a little richer and brighter
+    vec3 rich = mix(vec3(lum), diffuseColor.rgb, 1.18) * 1.08 + 0.015;
+    diffuseColor.rgb = mix(diffuseColor.rgb, clamp(rich, 0.0, 1.0), (1.0 - dirty) * uBoard * 0.8);
+    // and a light glaze of the 2D board's polish colour, so done tiles read on any floor
+    diffuseColor.rgb = mix(diffuseColor.rgb, uGlaze * (0.55 + 0.6 * lum), (1.0 - dirty) * uBoard * 0.22);
+}
 diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.9, 1.12), tileInfo.b * 0.55);
 vec2 tileXZ = floor(vWorldPos.xz);
 float aheadHit = 1.0 - step(0.5, length(tileXZ - uAhead));
@@ -1095,6 +1116,10 @@ function disposeScene() {
 
 function buildScene(levelIndex) {
     disposeScene();
+    // a new scene starts as the eye sees it; the board re-finds its parts on first use
+    G.board.on = false;
+    G.board.scene = null;
+    if (G.camera) { G.camera.fov = 56; G.camera.updateProjectionMatrix(); }
     const theme = s3Theme(levelIndex);
     const scene = new THREE.Scene();
     G.scene = scene;
@@ -1480,6 +1505,149 @@ function renderMirror() {
     shader.uniforms.uReflectStrength.value = reflect === undefined ? 1 : reflect; // 0: matt, as paper is
 }
 
+// --- The board: the 2D view as a diorama -----------------------------------------------------------
+// In rooms that use it, the top-down board is this same 3D scene seen from above and a little in
+// front, through a long lens, like a dollhouse with its lid off: the ceiling and the near wall are
+// taken away, walls inside the room are cut down to knee height, the far wall keeps its window and
+// pictures, and the room gets a light of its own from behind the viewer, so shadows fall away
+// from the camera instead of across the tiles. Everything else (furniture, dust, the dock, the
+// vacuum, the gold ghost, the travel pad) is the 3D view's own.
+
+const BOARD = {
+    tilt: 0.5,           // radians from straight down; arrows still read as up, down, left, right
+    fov: 15,             // a long lens: close to a flat plan, with a little depth
+    margin: 0.45,        // tiles of room shown past the walls
+    wall: 0.9,           // height walls inside the room are cut down to (full height is S3_WALL_H)
+    sun: [-0.08, 0.86, 0.42], // where the board's light comes from: high, behind the viewer, barely left,
+                         // so the side walls throw almost no shadow across the tiles
+    fog: 0.0012,
+    exposure: 0.06,      // added to the room's own exposure
+    vignette: 0.16,
+    aberration: 0.0006,
+};
+
+// Find, once per scene, what the board leaves out and what it cuts down
+function boardPrep() {
+    const b = G.board;
+    b.scene = G.scene;
+    b.hide = [];
+    b.squash = [];
+    G.scene.updateMatrixWorld(true);
+    const skip = new Set([G.body, G.vacModel, G.bestModel, G.debris, G.pad && G.pad.group, G.saucer].filter(Boolean));
+    const box = new THREE.Box3();
+    const nearWall = (x, z) => x < 0.7 || x > COLS - 0.7 || z < 0.7;
+    for (const child of G.scene.children) {
+        if (skip.has(child) || child.isLight || child.isCamera) continue;
+        if (child.userData.kind === 'wall') { b.squash.push(child); continue; }
+        child.traverse((o) => {
+            if (!o.isMesh && !o.isPoints && !o.isLine) return;
+            box.setFromObject(o);
+            if (box.isEmpty()) return;
+            const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+            const sizeX = box.max.x - box.min.x, sizeZ = box.max.z - box.min.z;
+            if (sizeX > 40 || sizeZ > 40) return; // the ground and the sky outside
+            const ceiling = box.min.y > S3_WALL_H - 0.4;
+            const near = cz > ROWS - 0.2 && box.max.y > 0.5 && box.min.z > ROWS - 1.2;
+            const hanging = box.min.y > 2.0 && !nearWall(cx, cz) && cz < ROWS - 0.2;
+            if (ceiling || near || hanging) b.hide.push(o);
+        });
+    }
+    b.sunPos = G.lights.sun.position.clone();
+    b.fogDensity = G.scene.fog ? G.scene.fog.density : 0;
+}
+
+// Turn the board's changes to the scene on or off
+function setBoard(on) {
+    const b = G.board;
+    if (on && b.scene !== G.scene) { b.on = false; boardPrep(); }
+    // these can be changed under the board by a quality change, so they are set every frame
+    if (G.passes.dof) G.passes.dof.enabled = on ? false : QUALITY[G.quality].dof;
+    if (G.passes.grade) G.passes.grade.uniforms.uAberration.value = on ? BOARD.aberration : 0.0032;
+    if (b.on === on) return;
+    b.on = on;
+    for (const o of b.hide) o.visible = !on;
+    for (const g of b.squash) g.scale.y = on ? BOARD.wall / S3_WALL_H : 1;
+    if (G.beam) G.beam.visible = !on;
+    if (G.motes) G.motes.visible = !on;
+    const sun = G.lights.sun;
+    if (on) {
+        const d = new THREE.Vector3(...BOARD.sun).normalize();
+        sun.position.set(COLS / 2 + d.x * 24, d.y * 24, ROWS / 2 + d.z * 24);
+    } else if (b.sunPos) {
+        sun.position.copy(b.sunPos);
+    }
+    sun.target.position.set(COLS / 2, 0, ROWS / 2);
+    sun.target.updateMatrixWorld();
+    if (G.scene.fog) G.scene.fog.density = on ? BOARD.fog : b.fogDensity;
+    const cam = G.camera;
+    cam.fov = on ? BOARD.fov : 56;
+    cam.updateProjectionMatrix();
+}
+
+// Frame the room: the floor, the walls' tops and the far wall, fitted to the picture
+function boardCamera() {
+    const cam = G.camera;
+    const t = BOARD.tilt;
+    const back = new THREE.Vector3(0, Math.cos(t), Math.sin(t)); // from the room towards the camera
+    const up = new THREE.Vector3(0, Math.sin(t), -Math.cos(t));  // up on the screen
+    const right = new THREE.Vector3(1, 0, 0);
+    const m = BOARD.margin;
+    const pts = [];
+    for (const x of [-m, COLS + m]) {
+        for (const z of [-m, ROWS + m]) pts.push(new THREE.Vector3(x, 0, z));
+        pts.push(new THREE.Vector3(x, S3_WALL_H + 0.1, -m)); // the top of the far wall
+    }
+    let u0 = Infinity, u1 = -Infinity, r0 = Infinity, r1 = -Infinity;
+    for (const p of pts) {
+        const u = p.dot(up), r = p.dot(right);
+        u0 = Math.min(u0, u); u1 = Math.max(u1, u);
+        r0 = Math.min(r0, r); r1 = Math.max(r1, r);
+    }
+    const halfH = (u1 - u0) / 2, halfW = (r1 - r0) / 2;
+    const tan = Math.tan((BOARD.fov * Math.PI) / 360);
+    let dist = Math.max(halfH, halfW / cam.aspect) / tan;
+    // the point on the ground under the middle of the picture
+    const target = new THREE.Vector3((r0 + r1) / 2, 0, -((u0 + u1) / 2) / Math.cos(t)); // a ground point projects onto `up` as -z cos t
+    const place = () => {
+        cam.position.copy(target).addScaledVector(back, dist);
+        cam.up.copy(up);
+        cam.lookAt(target);
+        cam.up.set(0, 1, 0);
+        cam.updateMatrixWorld();
+        cam.updateProjectionMatrix();
+    };
+    // The lens is long but not flat: the near edge of the room comes out a little larger.
+    // Measure where the corners really land and correct, twice.
+    const v = new THREE.Vector3();
+    for (let i = 0; i < 3; i++) {
+        place();
+        let y0 = Infinity, y1 = -Infinity, x0 = Infinity, x1 = -Infinity;
+        for (const p of pts) {
+            v.copy(p).project(cam);
+            y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+            x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x);
+        }
+        // shift so the room sits in the middle (along the ground: one unit up the screen is
+        // 1 / cos t units north), then pull back or in so it just fits
+        const perNdc = dist * tan;
+        target.z -= ((y0 + y1) / 2) * perNdc / Math.cos(t);
+        target.x += ((x0 + x1) / 2) * perNdc * cam.aspect;
+        dist *= Math.max((y1 - y0) / 2, (x1 - x0) / 2) / 0.985;
+    }
+    place();
+    cam.far = Math.max(90, dist + 60);
+    cam.near = Math.max(0.04, dist - 40);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+}
+
+// Where a point of the room lands on the board's picture, in board pixels (CANVAS_W x CANVAS_H).
+// For anything the 2D layer draws over the diorama.
+function boardProject(x, y, z) {
+    const v = new THREE.Vector3(x, y, z).project(G.camera);
+    return { x: (v.x + 1) / 2 * CANVAS_W, y: (1 - v.y) / 2 * CANVAS_H };
+}
+
 function hexRgb(rgb) {
     return new THREE.Color(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
 }
@@ -1498,8 +1666,9 @@ function aheadDistance(view) {
     return 15;
 }
 
-function render(view, dtMs, fly) {
+function render(view, dtMs, fly, board) {
     if (!G.ready) return null;
+    board = !!board;
     if (!Number.isFinite(view.camX) || !Number.isFinite(view.camY) || !Number.isFinite(view.angle)) return G.canvas; // a bad pose: keep the last frame
     fly = fly || 0;
     if (G.level !== currentLevel || !G.scene) {
@@ -1511,6 +1680,7 @@ function render(view, dtMs, fly) {
     G.time += dt;
     const q = QUALITY[G.quality];
     const theme = G.theme;
+    setBoard(board);
 
     updateTiles(view);
 
@@ -1537,7 +1707,11 @@ function render(view, dtMs, fly) {
     const leanTarget = Math.max(-0.07, Math.min(0.07, -turnRate * 0.012));
     G.lean += (leanTarget - G.lean) * Math.min(1, dt * 8);
     G.turnBlur += (Math.min(0.006, Math.abs(turnRate) * 0.0018) - G.turnBlur) * Math.min(1, dt * 10);
-    setCameraPose(view, G.lean, dt, fly);
+    if (board) boardCamera();
+    else {
+        if (G.camera.near !== 0.04 || G.camera.far !== 90) { G.camera.near = 0.04; G.camera.far = 90; G.camera.updateProjectionMatrix(); }
+        setCameraPose(view, G.lean, dt, fly);
+    }
     updateIntake(view, dt);
     updateSaucer();
 
@@ -1573,9 +1747,9 @@ function render(view, dtMs, fly) {
     } else {
         G.body.userData.lensMat.emissiveIntensity = 0;
     }
-    G.body.visible = !view.ghost && fly < 0.02;
-    G.vacModel.visible = !!view.ghost || fly >= 0.02;
-    if (fly >= 0.02 && !view.ghost) {
+    G.body.visible = !view.ghost && fly < 0.02 && !board;
+    G.vacModel.visible = !!view.ghost || fly >= 0.02 || board;
+    if ((fly >= 0.02 || board) && !view.ghost) {
         G.vacModel.position.set(view.camX, 0, view.camY);
         G.vacModel.rotation.y = -view.angle;
         G.vacModel.userData.ringMat.color.copy(glow);
@@ -1652,8 +1826,10 @@ function render(view, dtMs, fly) {
     // Exposure: facing the window brightens the frame, then the eye settles
     const toWindow = Math.cos(view.angle + Math.PI / 2); // 1 when facing north
     const windowWeight = Math.max(0, toWindow) * Math.max(0, 1 - Math.abs(view.camX - (S3_WINDOW.x0 + S3_WINDOW.x1) / 2) / 9) * Math.max(0, 1 - view.camY / 12);
-    const targetExposure = (theme.exposure || (theme.time === 'night' ? 1.12 : 1.14)) - windowWeight * 0.3 - (flashOn ? 0.18 : 0) - fly * 0.42;
-    G.exposure += (targetExposure - G.exposure) * Math.min(1, dt * (fly > 0 ? 6 : 2.2));
+    const baseExposure = theme.exposure || (theme.time === 'night' ? 1.12 : 1.14);
+    const targetExposure = board ? baseExposure + BOARD.exposure
+        : baseExposure - windowWeight * 0.3 - (flashOn ? 0.18 : 0) - fly * 0.42;
+    G.exposure += (targetExposure - G.exposure) * Math.min(1, dt * (fly > 0 || board ? 6 : 2.2));
     G.renderer.toneMappingExposure = G.exposure;
 
     // Focus follows what is ahead (and the whole room while flying)
@@ -1662,19 +1838,21 @@ function render(view, dtMs, fly) {
     if (G.passes.dof) { G.passes.dof.uniforms.focus.value = G.focus; G.passes.dof.uniforms.aperture.value = 0.0012 / Math.max(1, G.focus * 0.5); }
     if (G.passes.grade) {
         G.passes.grade.uniforms.uTime.value = G.time;
-        G.passes.grade.uniforms.uBlur.value = G.turnBlur;
+        G.passes.grade.uniforms.uBlur.value = board ? 0 : G.turnBlur;
         // A style can grade its own picture: theme.grade = [r, g, b], theme.vignette, theme.bloom = [strength, radius, threshold]
         if (theme.grade) G.passes.grade.uniforms.uWarm.value.set(theme.grade[0], theme.grade[1], theme.grade[2]);
         else G.passes.grade.uniforms.uWarm.value.set(theme.time === 'night' ? 0.94 : 1.03, 1.0, theme.time === 'night' ? 1.08 : 0.96);
-        G.passes.grade.uniforms.uVignette.value = theme.vignette === undefined ? 0.32 : theme.vignette;
+        G.passes.grade.uniforms.uVignette.value = board ? BOARD.vignette : theme.vignette === undefined ? 0.32 : theme.vignette;
     }
     if (G.passes.bloom) {
         const b = theme.bloom || [0.28, 0.6, 0.95];
         G.passes.bloom.strength = b[0]; G.passes.bloom.radius = b[1]; G.passes.bloom.threshold = b[2];
     }
 
+    if (sh) sh.uniforms.uBoard.value = board ? 1 : 0;
     const t0 = performance.now();
-    renderMirror();
+    if (board) { if (sh) sh.uniforms.uReflectStrength.value = 0; } // a mirror needs the eye's camera
+    else renderMirror();
     G.composer.render();
     const cpu = performance.now() - t0;
     G.perf.cpuMs += (cpu - G.perf.cpuMs) * 0.1;
@@ -1741,6 +1919,10 @@ window.gl3d = {
     get level() { return G.level; },
     get scale() { return G.scale; },
     render,
+    // The 2D board as a diorama: the same scene from above, framed to the board's picture
+    renderBoard(view, dtMs) { return render(view, dtMs, 0, true); },
+    boardProject,
+    boardLook: BOARD, // live, for tuning from the console
     warm,
     lookDrag,
     lookRelease,

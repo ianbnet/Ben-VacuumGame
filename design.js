@@ -7,9 +7,11 @@ const DESIGN_KEY = 'ben-vacuum-game.design.v1';
 // A choice the player has saved still wins.
 const DESIGN_ON_PHONE = typeof navigator !== 'undefined'
     && (/Android|iPhone|iPad|iPod/.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
-const DESIGN_DEFAULTS = { lightColor: '#1A9A8A', flashOn: false, flashColor: '#FFE2A8', renderer: 'gl', quality: DESIGN_ON_PHONE ? 'medium' : 'high' };
+const DESIGN_DEFAULTS = { lightColor: '#1A9A8A', flashOn: false, flashColor: '#FFE2A8', renderer: 'gl', quality: DESIGN_ON_PHONE ? 'medium' : 'high', board: 'diorama' };
 const RENDERERS = ['gl', 'classic'];
 const QUALITIES = ['low', 'medium', 'high', 'ultra'];
+// How the 2D board is drawn in the rooms that offer the diorama (DIORAMA_ROOMS in game.js)
+const BOARDS = ['diorama', 'flat'];
 
 // Current settings plus derived RGB triples the renderers read every frame
 const design = {
@@ -18,6 +20,7 @@ const design = {
     flashColor: DESIGN_DEFAULTS.flashColor,
     renderer: DESIGN_DEFAULTS.renderer,
     quality: DESIGN_DEFAULTS.quality,
+    board: DESIGN_DEFAULTS.board,
     lightRgb: [26, 154, 138],
     flashRgb: [255, 226, 168],
 };
@@ -100,6 +103,7 @@ function designLoad() {
                 design.flashOn = !!s.flashOn;
                 if (RENDERERS.includes(s.renderer)) design.renderer = s.renderer;
                 if (QUALITIES.includes(s.quality)) design.quality = s.quality;
+                if (BOARDS.includes(s.board)) design.board = s.board;
             }
         }
     } catch (e) {
@@ -116,6 +120,7 @@ function designSave() {
             flashColor: design.flashColor,
             renderer: design.renderer,
             quality: design.quality,
+            board: design.board,
         }));
     } catch (e) {
         // storage blocked
@@ -156,6 +161,13 @@ function setQuality(name) {
     design.quality = name;
     designSave();
     if (typeof window !== 'undefined' && window.gl3d && window.gl3d.ready) window.gl3d.setQuality(name);
+    updateDesignUI();
+}
+
+function setBoardStyle(name) {
+    if (!BOARDS.includes(name)) return;
+    design.board = name;
+    designSave();
     updateDesignUI();
 }
 
@@ -313,6 +325,8 @@ function updateDesignUI() {
         if (glOpt && !glOk) { glOpt.disabled = true; glOpt.textContent = 'Modern (unavailable here)'; }
     }
     if (qualitySel) { qualitySel.value = design.quality; qualitySel.disabled = design.renderer === 'classic' || !glOk; }
+    const boardSel = document.getElementById('boardSelect');
+    if (boardSel) { boardSel.value = design.board; boardSel.disabled = design.renderer === 'classic' || !glOk; }
     const btn = document.getElementById('btnDesign');
     if (btn) btn.setAttribute('aria-expanded', designPanelOpen ? 'true' : 'false');
 }
@@ -344,6 +358,8 @@ function initDesignUI() {
     if (rendererSel) rendererSel.addEventListener('change', () => { setRenderer(rendererSel.value); rendererSel.blur(); });
     const qualitySel = document.getElementById('qualitySelect');
     if (qualitySel) qualitySel.addEventListener('change', () => { setQuality(qualitySel.value); qualitySel.blur(); });
+    const boardSel = document.getElementById('boardSelect');
+    if (boardSel) boardSel.addEventListener('change', () => { setBoardStyle(boardSel.value); boardSel.blur(); });
     if (typeof window !== 'undefined' && window.gl3d && window.gl3d.ready) window.gl3d.setQuality(design.quality);
     const reset = document.getElementById('btnDesignReset');
     if (reset) reset.addEventListener('click', () => { designReset(); reset.blur(); });
